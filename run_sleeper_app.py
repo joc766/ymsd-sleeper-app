@@ -20,6 +20,14 @@ import subprocess
 from pathlib import Path
 from datetime import datetime
 
+# Import S3 functionality
+try:
+    from s3_upload import upload_snapshot_to_s3, list_recent_snapshots
+    from config import is_s3_enabled, get_s3_config
+    S3_AVAILABLE = True
+except ImportError:
+    S3_AVAILABLE = False
+
 def run_script(script_name, description=""):
     """
     Run a Python script and return the exit code
@@ -169,6 +177,80 @@ def show_status():
         print(f"\nConfiguration: ✗ config.py not found")
     except Exception as e:
         print(f"\nConfiguration: ✗ Error loading config: {e}")
+    
+    # Check S3 status
+    if S3_AVAILABLE:
+        print(f"\nS3 Configuration:")
+        if is_s3_enabled():
+            s3_config = get_s3_config()
+            print(f"  Status: ✓ Enabled")
+            print(f"  Bucket: {s3_config['bucket_name']}")
+            print(f"  Region: {s3_config['region']}")
+            print(f"  Prefix: {s3_config['prefix']}")
+            print(f"  Upload after create: {s3_config['upload_after_create']}")
+            print(f"  Upload after update: {s3_config['upload_after_update']}")
+        else:
+            print(f"  Status: ✗ Disabled or not configured")
+    else:
+        print(f"\nS3 Configuration: ✗ S3 module not available")
+
+def upload_to_s3():
+    """Upload current database snapshot to S3"""
+    print("=" * 60)
+    print("UPLOADING TO S3")
+    print("=" * 60)
+    
+    if not S3_AVAILABLE:
+        print("✗ S3 functionality not available. Install boto3: pip install boto3")
+        return 1
+    
+    if not is_s3_enabled():
+        print("✗ S3 uploads are not enabled. Set S3_ENABLED=True and configure S3_BUCKET_NAME in config.py")
+        return 1
+    
+    try:
+        success = upload_snapshot_to_s3()
+        if success:
+            print("✓ Successfully uploaded database snapshot to S3")
+            return 0
+        else:
+            print("✗ S3 upload failed")
+            return 1
+    except Exception as e:
+        print(f"✗ S3 upload error: {e}")
+        return 1
+
+def list_s3_snapshots():
+    """List recent S3 snapshots"""
+    print("=" * 60)
+    print("S3 SNAPSHOTS")
+    print("=" * 60)
+    
+    if not S3_AVAILABLE:
+        print("✗ S3 functionality not available. Install boto3: pip install boto3")
+        return 1
+    
+    if not is_s3_enabled():
+        print("✗ S3 uploads are not enabled. Set S3_ENABLED=True and configure S3_BUCKET_NAME in config.py")
+        return 1
+    
+    try:
+        snapshots = list_recent_snapshots(10)
+        if snapshots:
+            print(f"Found {len(snapshots)} recent snapshots:")
+            print()
+            for i, snapshot in enumerate(snapshots, 1):
+                print(f"{i:2d}. {snapshot['key']}")
+                print(f"     Size: {snapshot['size']:,} bytes")
+                print(f"     Modified: {snapshot['last_modified']}")
+                print(f"     SHA256: {snapshot['sha256'][:16]}...")
+                print()
+        else:
+            print("No snapshots found in S3")
+        return 0
+    except Exception as e:
+        print(f"✗ Error listing snapshots: {e}")
+        return 1
 
 def main():
     """Main function with command-line argument parsing"""
@@ -177,17 +259,19 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python run_sleeper_app.py create    # Create new database
-  python run_sleeper_app.py update    # Update existing database  
-  python run_sleeper_app.py check     # Run integrity checks
-  python run_sleeper_app.py full      # Complete workflow
-  python run_sleeper_app.py status    # Show database status
+  python run_sleeper_app.py create         # Create new database
+  python run_sleeper_app.py update         # Update existing database  
+  python run_sleeper_app.py check          # Run integrity checks
+  python run_sleeper_app.py full           # Complete workflow
+  python run_sleeper_app.py status         # Show database status
+  python run_sleeper_app.py upload         # Upload snapshot to S3
+  python run_sleeper_app.py list-snapshots # List recent S3 snapshots
         """
     )
     
     parser.add_argument(
         'command',
-        choices=['create', 'update', 'check', 'full', 'status'],
+        choices=['create', 'update', 'check', 'full', 'status', 'upload', 'list-snapshots'],
         help='Command to execute'
     )
     
@@ -205,6 +289,10 @@ Examples:
     elif args.command == 'status':
         show_status()
         return 0
+    elif args.command == 'upload':
+        return upload_to_s3()
+    elif args.command == 'list-snapshots':
+        return list_s3_snapshots()
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -60,6 +60,15 @@ python run_sleeper_app.py check
 python run_sleeper_app.py full
 ```
 
+### 6. S3 Upload (Optional)
+```bash
+# Upload current database snapshot to S3
+python run_sleeper_app.py upload
+
+# List recent S3 snapshots
+python run_sleeper_app.py list-snapshots
+```
+
 ## Configuration
 
 Edit `config.py` to customize:
@@ -81,6 +90,16 @@ DATABASE_PATH = BASE_DIR / "football.sqlite"
 - `LOAD_PLAYERS_ON_UPDATE` - Whether to load player data during updates
 - `RUN_INTEGRITY_CHECK_AFTER_UPDATE` - Whether to run checks after updates
 - `BATCH_SIZE` - For bulk database operations
+
+### S3 Upload Settings
+```python
+S3_ENABLED = True  # Set to True to enable S3 uploads
+S3_BUCKET_NAME = "your-bucket-name"  # Your S3 bucket name
+S3_PREFIX = "sleeper-snapshots/"  # Prefix for uploaded files
+S3_REGION = "us-east-1"  # AWS region
+S3_UPLOAD_AFTER_UPDATE = False  # Upload after successful database updates (manual only)
+S3_UPLOAD_AFTER_CREATE = False  # Upload after database creation (manual only)
+```
 
 ## Departed Users
 
@@ -133,6 +152,113 @@ python run_sleeper_app.py check
 # ✓ All database checks passed!
 ```
 
+## S3 Upload Feature
+
+The app includes optional S3 upload functionality to store database snapshots and manifests in Amazon S3 with SHA256 hash verification.
+
+### Features
+- **Automatic Uploads**: Upload snapshots after database creation or updates
+- **SHA256 Verification**: Each file includes a SHA256 hash for integrity verification
+- **Manifest Generation**: Creates manifest.json files with file metadata and hashes
+- **Incremental Snapshots**: Each upload gets a unique timestamp-based filename
+- **Server-Side Encryption**: Files are encrypted using AES256
+
+### Setup
+
+1. **Install Dependencies**:
+   ```bash
+   pip install boto3
+   ```
+
+2. **Configure AWS Credentials** (choose one):
+   ```bash
+   # Option 1: AWS CLI
+   aws configure
+   
+   # Option 2: Environment Variables
+   export AWS_ACCESS_KEY_ID=your_access_key
+   export AWS_SECRET_ACCESS_KEY=your_secret_key
+   ```
+
+3. **Configure S3 Settings** in `config.py`:
+   ```python
+   S3_ENABLED = True
+   S3_BUCKET_NAME = "your-bucket-name"
+   S3_PREFIX = "sleeper-snapshots/"
+   S3_REGION = "us-east-1"
+   ```
+
+### Usage
+
+**Manual Uploads Only** (recommended approach):
+- Uploads are manual-only by default to ensure database validity before backup
+- Use after running integrity checks to confirm database is valid
+
+**Workflow**:
+```bash
+# 1. Update your database
+python run_sleeper_app.py update
+
+# 2. Verify database integrity
+python run_sleeper_app.py check
+
+# 3. If checks pass, upload to S3
+python run_sleeper_app.py upload
+
+# 4. List recent snapshots
+python run_sleeper_app.py list-snapshots
+```
+
+**Optional Automatic Uploads** (if desired):
+- Set `S3_UPLOAD_AFTER_CREATE = True` and `S3_UPLOAD_AFTER_UPDATE = True` in config.py
+- Snapshots will be automatically uploaded after successful database operations
+
+### S3 Structure
+
+Uploads are organized as follows:
+```
+your-bucket/
+└── sleeper-snapshots/
+    ├── snapshots/
+    │   ├── database_20241201_143022.sqlite
+    │   ├── database_20241201_150145.sqlite
+    │   └── ...
+    └── manifests/
+        ├── manifest_20241201_143022.json
+        ├── manifest_20241201_150145.json
+        └── ...
+```
+
+### Manifest Format
+
+Each manifest.json contains:
+```json
+{
+  "timestamp": "2024-12-01T14:30:22.123456Z",
+  "version": "1.0",
+  "description": "YMSD Sleeper App Database Snapshot",
+  "files": [
+    {
+      "name": "database_20241201_143022.sqlite",
+      "s3_key": "sleeper-snapshots/snapshots/database_20241201_143022.sqlite",
+      "size": 1048576,
+      "sha256": "a1b2c3d4e5f6...",
+      "type": "database_snapshot",
+      "uploaded_at": "2024-12-01T14:30:22.123456Z"
+    }
+  ],
+  "total_files": 1,
+  "total_size": 1048576
+}
+```
+
+### Security
+
+- **Server-Side Encryption**: All files are encrypted using AES256
+- **SHA256 Verification**: Each file includes a SHA256 hash for integrity checking
+- **Metadata Storage**: File metadata is stored as S3 object metadata
+- **Access Control**: Uses your AWS IAM credentials and permissions
+
 ## Command Reference
 
 ### `python run_sleeper_app.py create`
@@ -168,6 +294,20 @@ Shows the current status of:
 - Schema file status
 - Configuration validation
 - League IDs configured
+- S3 configuration status
+
+### `python run_sleeper_app.py upload`
+Uploads the current database snapshot to S3 with a manifest file:
+- Calculates SHA256 hash of the database file
+- Uploads database to S3 with metadata
+- Generates and uploads manifest.json
+- Provides upload confirmation and S3 URLs
+
+### `python run_sleeper_app.py list-snapshots`
+Lists recent database snapshots stored in S3:
+- Shows up to 10 most recent snapshots
+- Displays file size, upload date, and SHA256 hash
+- Useful for tracking backup history
 
 ## Database Schema
 
@@ -236,6 +376,27 @@ Missing teams details:
 ✗ No league IDs configured
 ```
 **Solution**: Edit `config.py` and add your league IDs to the `LEAGUE_IDS` list.
+
+### S3 Upload Errors
+```
+✗ S3 uploads are not enabled. Set S3_ENABLED=True and configure S3_BUCKET_NAME in config.py
+```
+**Solution**: Enable S3 in `config.py` and configure your bucket name.
+
+```
+✗ AWS credentials not found. Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY environment variables or run 'aws configure'
+```
+**Solution**: Configure AWS credentials using `aws configure` or environment variables.
+
+```
+✗ S3 bucket 'your-bucket' not found
+```
+**Solution**: Create the S3 bucket or check the bucket name in `config.py`.
+
+```
+✗ Access denied to S3 bucket 'your-bucket'. Check your permissions.
+```
+**Solution**: Ensure your AWS credentials have the necessary S3 permissions (s3:PutObject, s3:GetObject, s3:ListBucket).
 
 ## Development
 
